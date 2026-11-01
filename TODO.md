@@ -65,7 +65,7 @@
 - [ ] Return typed Axum JSON responses instead of manually serializing JSON strings.
 - [ ] Add consistent response schemas for playlists, tracks, search results, and errors.
 - [ ] Add OpenAPI documentation.
-- [ ] Add API versioning, for example `/api/v1`.
+- [X] Add API versioning, for example `/api/v1`.
 - [ ] Add CORS configuration.
 - [ ] Add health and readiness endpoints.
 
