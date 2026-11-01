@@ -1,0 +1,5 @@
+port = 4000
+remote = "0.0.0.0"
+playlist_path = "./playlist.example.json"
+media_path = "./tracks/"
+# allowed_formats = []
