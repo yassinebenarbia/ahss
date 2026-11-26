@@ -584,7 +584,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/playlists", get(route_playlists))
         .route("/api/v1/search/{id}", get(search_track))
         .route(
-            "/tracks/{playlist_id}/{track_id}/{target}",
+            "/api/v1/tracks/{playlist_id}/{track_id}/{target}",
             get(route_track_target),
         )
         .with_state(source);
