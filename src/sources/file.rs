@@ -13,6 +13,7 @@ pub struct FileSource {
 impl FileSource {
     pub fn from_config(config: &Config) -> anyhow::Result<Self> {
         let playlists = Playlists::visit_dirs(&config.media_path, &config.allowed_formats);
+        playlists.save(&config.playlist_path)?;
         // let playlists = match Playlists::from_path(&config.playlist_path) {
         //     Ok(playlists) => playlists,
         //     Err(_) => Playlists::visit_dirs(&config.media_path, &config.allowed_formats),
