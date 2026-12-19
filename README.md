@@ -9,7 +9,15 @@ media_path = "./tracks/"
 allowed_formats = ["any"] # MP3, MKV, OGG
 
 ```
-# Structures
+
+# Endpoints
+`/api/v1/playlists`: gives all available playlists 
+`/api/v1/playlist/{playlist_id}`: gives the playlist with the id `playlist_id`
+`/api/v1/track/{playlist_id}/{track_id}/metadata`: gives the metadata of a give track
+`/api/v1/track/{playlist_id}/{track_id}/audio`: gives a stream of the audio file
+`/api/v1/search/{playlist_id}?q={query}`: Searches for a track with a similar name to `query` in the playlist with the id `playlist_id`
+
+# Response Structures
 ## Playlists
 ```json
 Wed 2026-10-28 11:15:56 CET
