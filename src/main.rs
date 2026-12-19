@@ -1,16 +1,21 @@
 mod music_interface;
 mod sources;
+mod store;
 mod tests;
 
 use axum::body::Body;
 use axum::http::Response;
+use axum::response::IntoResponse;
 use lofty::picture::MimeType;
 use nucleo_matcher::Matcher;
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use reqwest::{StatusCode, header};
 use std::borrow::Cow;
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
+use tokio::io::BufReader;
 use tokio_util::io::ReaderStream;
 
 use axum::extract::State;
@@ -25,6 +30,10 @@ use uuid::Uuid;
 
 use crate::music_interface::MusiInterface;
 use crate::sources::file::FileSource;
+use crate::store::Store;
+
+// FIXME: make this derived from config
+const MUSIC_NS: Uuid = Uuid::from_u128(0x6b1f_0f3e_9c2a_4e1d_8a55_2f7d_3c91_b0aa);
 
 #[derive(Clone, Deserialize, Serialize, Debug)]
 enum Format {
@@ -62,6 +71,7 @@ pub struct Config {
     playlist_path: std::path::PathBuf,
     media_path: std::path::PathBuf,
     allowed_formats: Option<Formats>,
+    // thumbnail_store: std::path::PathBuf
 }
 impl Config {
     fn read_file(path: &PathBuf) -> anyhow::Result<Self> {
@@ -182,13 +192,21 @@ pub struct Music {
     pub length: Duration,
     pub artist: String,
     pub genre: String,
+    pub artwork: Option<String>,
 }
 
 impl Music {
+    pub fn music_id(file: &Path) -> Uuid {
+        let rel = file;
+        let key = rel.to_string_lossy().replace('\\', "/");
+        Uuid::new_v5(&MUSIC_NS, key.as_bytes())
+    }
+
     fn from_path(path: &PathBuf, playlist_id: &Uuid) -> Option<Music> {
         if path.to_str().unwrap_or("").is_empty() {
             return None;
         }
+
         let res = lofty::probe::Probe::open(PathBuf::from(&path).as_path()).unwrap();
         match res.read() {
             Ok(tags_read) => {
@@ -201,11 +219,13 @@ impl Music {
                         let artist = tag.artist().unwrap_or(Cow::from("Unknown"));
                         let properties = tags_read.properties();
                         let duration = properties.duration();
-                        let id = Uuid::new_v4();
+                        let id = Music::music_id(&path);
                         let url = format!("/tracks/{playlist_id}/{id}");
+                        let artwork = None; //FIXME
                         return Some(Self {
                             id,
                             url: url,
+                            artwork,
                             title: String::from(title),
                             path: PathBuf::from(path.clone()),
                             length: duration,
@@ -216,12 +236,13 @@ impl Music {
                     None => {
                         let properties = tags_read.properties();
                         let duration = properties.duration();
-                        let id = Uuid::new_v4();
+                        let id = Music::music_id(&path);
                         let url = format!("/tracks/{playlist_id}/{id}");
                         let title = format!("unknown");
                         let genre = format!("unkown");
                         let artist = format!("unkown");
                         let path = PathBuf::from(path.clone());
+                        let artwork = None; //FIXME
                         return Some(Self {
                             id,
                             url,
@@ -230,6 +251,7 @@ impl Music {
                             length: duration,
                             artist,
                             genre,
+                            artwork,
                         });
                     }
                 }
@@ -278,6 +300,7 @@ impl Playlist {
 
         results.into_iter().map(|(_, music)| music).collect()
     }
+
     fn visit_dirs(path: &PathBuf, allowed_formats: &Option<Formats>) -> Self {
         let mut musics: Vec<Music> = vec![];
         let playlist_id = Uuid::new_v4();
@@ -334,6 +357,18 @@ impl Playlist {
         self.musics.get(music_index).map(|v| v.to_owned())
     }
 
+    fn get_cover_path(&self, id: &Uuid) -> anyhow::Result<Option<String>> {
+        let store_path = PathBuf::new();
+
+        Store::new().search_artwork_path(&store_path, id)
+    }
+
+    pub async fn get_cover(&self, id: &Uuid) -> anyhow::Result<Option<Vec<u8>>> {
+        let store_path = PathBuf::from(r"/tmp/musics/");
+
+        Store::new().search_artwork(&store_path, id).await
+    }
+
     fn get_music(&self, id: &Uuid) -> Option<Music> {
         self.musics
             .iter()
@@ -363,7 +398,26 @@ pub struct Playlists {
     playlilsts: Vec<Playlist>,
 }
 
+pub fn artwork_for(path: &PathBuf, id: &Music) -> anyhow::Result<Option<String>> {
+    Store::new().search_or_generate_artwork(path, id)
+}
+
 impl Playlists {
+    pub fn generate_artworks(&mut self) -> anyhow::Result<()> {
+        let mut seen = HashMap::new();
+        let store_path = PathBuf::from("/tmp/musics");
+
+        for music in self.playlilsts.iter_mut().flat_map(|p| p.musics.iter_mut()) {
+            if music.artwork.is_none() {
+                music.artwork = seen
+                    .entry(music.id.clone())
+                    .or_insert_with(|| artwork_for(&store_path, &music).unwrap())
+                    .clone();
+            }
+        }
+        Ok(())
+    }
+
     pub fn get_default_playlist_id(&self) -> Uuid {
         // anonymous playlist
         self.search_by_name("").unwrap()
@@ -509,6 +563,52 @@ pub async fn route_track_target(
     };
 }
 
+fn default_start_counter() -> u32 {
+    0
+}
+
+#[derive(Deserialize)]
+struct CoverRequestParams {
+    #[serde(default = "default_start_counter")]
+    s: u32,
+    e: u32,
+}
+
+pub async fn route_playlist_covers(
+    State(source): State<FileSource>,
+    UrlPathVar((playlist_id, track_id)): UrlPathVar<(Uuid, Uuid)>,
+) -> anyhow::Result<Response<Body>, StatusCode> {
+    println!("fetching playlist from source... {:?}", playlist_id);
+    let playlist = source
+        .get_playlist(playlist_id)
+        .await
+        .ok_or(StatusCode::NOT_FOUND)?;
+
+    println!("fetching cover for... {:?}", track_id);
+
+    let cover = playlist
+        .get_cover(&track_id)
+        .await
+        .map_err(|_| StatusCode::NOT_FOUND)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    println!("cover found!");
+    println!("{:?}", cover.first_chunk::<10>());
+
+    println!("cover found!");
+    let chunk = cover.first_chunk::<10>();
+    println!("{:?}", chunk);
+
+    const CACHE: &str = "public, max-age=31536000, immutable";
+    let etag = format!("\"{playlist_id}-{track_id}\"");
+    let cache_headers = [
+        (header::CACHE_CONTROL, CACHE.to_owned()),
+        (header::ETAG, etag.clone()),
+    ];
+
+    let body = Body::from_stream(ReaderStream::new(BufReader::new(Cursor::new(cover))));
+    Ok((cache_headers, [(header::CONTENT_TYPE, "image/webp")], body).into_response())
+}
+
 pub async fn route_track_metadata(
     State(source): State<FileSource>,
     UrlPathVar((playlist_id, track_id)): UrlPathVar<(Uuid, Uuid)>,
@@ -573,6 +673,10 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/api/v1/tracks/{playlist_id}/{id}/metadata",
             get(route_track_metadata),
+        )
+        .route(
+            "/api/v1/covers/{playlist_id}/{track_id}",
+            get(route_playlist_covers),
         )
         .route("/api/v1/", get(|| async { "Hello, World!" }))
         .route("/api/v1/ping", get(|| async { "pong!" }))

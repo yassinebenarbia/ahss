@@ -7,7 +7,6 @@ remote = "0.0.0.0"
 playlist_path = "./playlist.example.json"
 media_path = "./tracks/"
 allowed_formats = ["any"] # MP3, MKV, OGG
-
 ```
 
 # Endpoints
@@ -16,6 +15,7 @@ allowed_formats = ["any"] # MP3, MKV, OGG
 `/api/v1/track/{playlist_id}/{track_id}/metadata`: gives the metadata of a give track
 `/api/v1/track/{playlist_id}/{track_id}/audio`: gives a stream of the audio file
 `/api/v1/search/{playlist_id}?q={query}`: Searches for a track with a similar name to `query` in the playlist with the id `playlist_id`
+`/api/v1/covers/{playlist_id}/{track_id}`: Searches for the music if available.
 
 # Response Structures
 ## Playlists
@@ -52,10 +52,3 @@ Wed 2026-10-28 11:15:56 CET
     "genre": "unkown"
 }
 ```
-
-# Endpoints
-`/playlists`: gives all available playlists 
-`/playlist/{playlist_id}`: gives the playlist with the id `playlist_id`
-`/track/{playlist_id}/{track_id}/metadata`: gives the metadata of a give track
-`/track/{playlist_id}/{track_id}/audio`: gives a stream of the audio file
-`/search/{playlist_id}?q={query}`: Searches for a track with a similar name to `query` in the playlist with the id `playlist_id`
